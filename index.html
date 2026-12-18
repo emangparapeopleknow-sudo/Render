@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>ZIP + TXT + Audio → Video (Chunked + ETA)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:#0e0e11; color:#e6e6e6;
+         font-family:system-ui,-apple-system,sans-serif; }
+  h1 { font-size:18px; margin:0 0 8px; }
+  .hint { font-size:12px; color:#888; margin-bottom:10px; line-height:1.5; }
+  code { background:#222; padding:1px 5px; border-radius:4px; color:#9cf; }
+  .box {
+    margin-top:12px; padding:12px;
+    background:#1a1a20; border:1px dashed #444; border-radius:8px;
+  }
+  .box h3 { margin:0 0 8px; font-size:13px; color:#aaa; }
+  input[type=file] { width:100%; color:#ccc; margin-bottom:8px; }
+  label { display:block; font-size:12px; color:#888; margin:8px 0 4px; }
+  input[type=number], select {
+    width:100%; background:#222; color:#eee; border:1px solid #333;
+    border-radius:6px; padding:8px; font-size:13px;
+  }
+  button {
+    width:100%; padding:14px; margin-top:10px;
+    background:#4caf50; color:#fff; border:0;
+    border-radius:8px; font-size:16px; font-weight:600;
+    cursor:pointer;
+  }
+  button:disabled { background:#333; color:#777; cursor:not-allowed; }
+  button.secondary { background:#2a2a33; color:#ccc; }
+  #status {
+    margin-top:12px; padding:10px;
+    background:#1a1a20; border-radius:8px;
+    font-size:13px; color:#aaa; min-height:40px;
+    white-space:pre-wrap;
+  }
+  #status.error {
+    background:#2a1010; color:#ff9a9a; border:1px solid #5a2020;
+  }
+  #progressWrap {
+    margin-top:8px; height:8px; background:#222; border-radius:4px; overflow:hidden;
+  }
+  #progressBar {
+    height:100%; width:0%; background:#4caf50; transition:width 0.2s;
+  }
+  #etaBox {
+    margin-top:8px; padding:8px 10px;
+    background:#1a1a20; border-radius:6px;
+    font-size:12px; color:#9ca3af; font-family:monospace;
+  }
+  #etaBox b { color:#9cf; }
+  video { width:100%; margin-top:10px; border-radius:8px; background:#000; }
+  .file-list { margin-top:8px; font-size:12px; color:#888; }
+  .file-list span {
+    display:inline-block; background:#2a2a33;
+    padding:2px 6px; border-radius:4px; margin:2px;
+  }
+</style>
+</head>
+<body>
+
+<h1>🎬 ZIP + TXT + Audio → Video</h1>
+<div class="hint">
+  Upload <code>.zip</code> (gambar/video), <code>.txt</code> (subtitle), audio (.mp3/.wav).<br>
+  Visual & teks dipecah jadi beberapa <b>chunk</b>, dirender per chunk, lalu digabung.<br>
+  Setiap gambar akan diberi efek <b>Ken Burns</b> (zoom/pan halus).
+</div>
+
+<div class="box">
+  <h3>1️⃣ Upload .zip (gambar/video)</h3>
+  <input type="file" id="zipFile" accept=".zip"/>
+  <div class="file-list" id="zipList">Belum ada zip.</div>
+</div>
+
+<div class="box">
+  <h3>2️⃣ Upload .txt (naskah / subtitle)</h3>
+  <input type="file" id="txtFile" accept=".txt,text/plain"/>
+  <div class="file-list" id="txtList">Belum ada .txt.</div>
+</div>
+
+<div class="box">
+  <h3>3️⃣ Upload Audio (.mp3, .wav, .ogg, .m4a, .aac)</h3>
+  <input type="file" id="audFiles" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac" multiple/>
+  <div class="file-list" id="audList">Belum ada audio.</div>
+</div>
+
+<div class="box">
+  <h3>⚙️ Pengaturan Render & Chunk</h3>
+  <label>Resolusi</label>
+  <select id="res">
+    <option value="1280x720">1280x720 (720p)</option>
+    <option value="1920x1080" selected>1920x1080 (1080p)</option>
+    <option value="1080x1920">1080x1920 (Vertical 9:16)</option>
+    <option value="720x1280">720x1280 (Vertical 720p)</option>
+  </select>
+
+  <label>FPS (maks 120)</label>
+  <select id="fps">
+    <option value="24">24 FPS</option>
+    <option value="30" selected>30 FPS</option>
+    <option value="60">60 FPS</option>
+    <option value="90">90 FPS</option>
+    <option value="120">120 FPS</option>
+  </select>
+
+  <label>Durasi per gambar (detik)</label>
+  <input type="number" id="durPerImg" value="3" min="1" max="30"/>
+
+  <label>Volume BGM (0–1)</label>
+  <input type="number" id="bgmVol" value="0.3" min="0" max="1" step="0.05"/>
+
+  <label>Font size subtitle</label>
+  <input type="number" id="subSize" value="32" min="12" max="120"/>
+
+  <label>Jumlah gambar per chunk</label>
+  <input type="number" id="chunkSize" value="3" min="1" max="20"/>
+
+  <label>Ken Burns effect (zoom/pan halus)</label>
+  <select id="kenburns">
+    <option value="on" selected>ON</option>
+    <option value="off">OFF</option>
+  </select>
+</div>
+
+<button id="go">▶ RENDER VIDEO</button>
+<button id="dl" class="secondary" disabled>⬇ Download MP4</button>
+
+<div id="progressWrap"><div id="progressBar"></div></div>
+<div id="etaBox">⏱️ Estimasi: <b>—</b></div>
+<div id="status">Siap.</div>
+<video id="player" controls style="display:none"></video>
+
+<script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+<script src="https://unpkg.com/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<script>
+(async () => {
+  const { FFmpeg } = FFmpegWASM;
+  const $ = id => document.getElementById(id);
+  const statusEl = $("status"), player = $("player"), progressBar = $("progressBar");
+  const etaBox = $("etaBox");
+  const btnGo = $("go"), btnDl = $("dl");
+
+  const zipInput = $("zipFile"), txtInput = $("txtFile"), audInput = $("audFiles");
+  const zipListEl = $("zipList"), txtListEl = $("txtList"), audListEl = $("audList");
+
+  const log = (t, isError = false) => {
+    statusEl.textContent = t;
+    statusEl.className = isError ? "error" : "";
+  };
+  const setProgress = (pct) => { progressBar.style.width = pct + "%"; };
+  const setETA = (html) => { etaBox.innerHTML = html; };
+
+  let ffmpeg = null;
+  let zipFiles = {};
+  let txtFileName = null, txtText = "";
+  let audFiles = [];
+  let outputBlob = null;
+  let startTime = 0;
+
+  // ---------- UPLOAD ZIP ----------
+  zipInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      log("❌ File harus .zip.", true); zipFiles = {}; zipListEl.textContent = "Belum ada zip."; return;
+    }
+    try {
+      log("📂 Membaca zip...");
+      const zip = await JSZip.loadAsync(file);
+      zipFiles = {};
+      const names = [];
+      for (const [name, entry] of Object.entries(zip.files)) {
+        if (entry.dir) continue;
+        if (name.startsWith("__MACOSX/") || name.endsWith(".DS_Store")) continue;
+        zipFiles[name] = await entry.async("uint8array");
+        names.push(name);
+      }
+      if (names.length === 0) { log("⚠️ Zip kosong.", true); return; }
+      zipListEl.innerHTML = names.map(n => `<span>${n}</span>`).join("");
+      log(`✅ Zip: ${names.length} file.`);
+    } catch (err) {
+      zipFiles = {}; log("❌ Gagal baca zip: " + err.message, true);
+    }
+  });
+
+  // ---------- UPLOAD TXT ----------
+  txtInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".txt")) {
+      log("❌ File harus .txt.", true); txtFileName = null; txtText = ""; return;
+    }
+    txtFileName = file.name;
+    txtText = (await file.text()).trim();
+    txtListEl.innerHTML = `<span>${file.name} (${txtText.length} karakter)</span>`;
+    log(`✅ TXT siap: ${file.name}`);
+  });
+
+  // ---------- UPLOAD AUDIO ----------
+  audInput.addEventListener("change", async (e) => {
+    const files = e.target.files;
+    if (!files.length) return;
+    audFiles = [];
+    const names = [];
+    for (const f of files) {
+      audFiles.push({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) });
+      names.push(f.name);
+    }
+    audListEl.innerHTML = names.map(n => `<span>${n}</span>`).join("");
+    log(`✅ ${audFiles.length} audio siap.`);
+  });
+
+  // ---------- FFMPEG ----------
+  async function loadFFmpeg() {
+    if (ffmpeg) return ffmpeg;
+    log("⚙️ Memuat ffmpeg.wasm...");
+    ffmpeg = new FFmpeg();
+    ffmpeg.on("log", ({ message }) => console.log("[ffmpeg]", message));
+    const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
+    await ffmpeg.load({
+      coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
+      wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
+    });
+    log("✅ ffmpeg siap.");
+    return ffmpeg;
+  }
+  async function toBlobURL(url, mimeType) {
+    const buf = await fetch(url).then(r => r.arrayBuffer());
+    return URL.createObjectURL(new Blob([buf], { type: mimeType }));
+  }
+
+  // ---------- VALIDASI ----------
+  function validateAll() {
+    const imgExts = [".jpg",".jpeg",".png",".webp",".bmp"];
+    const vidExts = [".mp4",".mov",".webm",".mkv"];
+    const imgs = [], vids = [];
+    for (const name of Object.keys(zipFiles)) {
+      const low = name.toLowerCase();
+      if (imgExts.some(e => low.endsWith(e))) imgs.push(name);
+      else if (vidExts.some(e => low.endsWith(e))) vids.push(name);
+    }
+    if (imgs.length === 0 && vids.length === 0) return { ok:false, reason:"Zip tidak berisi gambar/video." };
+    if (!txtFileName || !txtText) return { ok:false, reason:"File .txt belum diupload/kosong." };
+    if (audFiles.length === 0) return { ok:false, reason:"Belum ada audio yang diupload." };
+    return { ok:true, imgs: imgs.sort(), vids: vids.sort() };
+  }
+
+  // ---------- SUBTITLE ----------
+  function splitTextForSubtitle(text, maxLen = 80) {
+    const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter(s => s.trim());
+    const chunks = []; let cur = "";
+    for (const s of sentences) {
+      if ((cur + " " + s).trim().length > maxLen && cur) { chunks.push(cur.trim()); cur = s; }
+      else cur = (cur + " " + s).trim();
+    }
+    if (cur) chunks.push(cur.trim());
+    return chunks;
+  }
+  function formatTime(sec) {
+    const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60), s = Math.floor(sec%60), ms = Math.floor((sec%1)*1000);
+    return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")},${String(ms).padStart(3,"0")}`;
+  }
+  function buildSRT(chunks, perChunkDur) {
+    let srt = "";
+    chunks.forEach((c, i) => {
+      const start = i * perChunkDur;
+      const end = (i + 1) * perChunkDur;
+      srt += `${i + 1}\n${formatTime(start)} --> ${formatTime(end)}\n${c}\n\n`;
+    });
+    return srt;
+  }
+
+  // ---------- ESTIMASI ----------
+  function estimateTotalDuration(imgs, vids, durPerImg) {
+    return Math.max(imgs.length * durPerImg, vids.length > 0 ? vids.length * 5 : 0, 3);
+  }
+  function estimateRenderTime({ imgCount, chunkSize, fps, res, kenBurns }) {
+    const chunks = Math.ceil(imgCount / chunkSize);
+    const [W, H] = res.split("x").map(Number);
+    const isHD = W >= 1900 || H >= 1900;
+    const isVertical = H > W;
+
+    let perChunk = 1.8; // detik per chunk baseline (720p, 30fps, no KB)
+    if (isHD) perChunk *= 1.8;
+    if (isVertical) perChunk *= 1.2;
+    perChunk *= (fps / 30);
+    if (kenBurns) perChunk *= 1.4;
+
+    const total = chunks * perChunk + 3; // +3s overhead concat
+    return { chunks, total };
+  }
+  function fmtTime(sec) {
+    if (sec < 60) return `${Math.round(sec)} dtk`;
+    const m = Math.floor(sec / 60);
+    const s = Math.round(sec % 60);
+    return `${m}m ${s}s`;
+  }
+
+  // ---------- RENDER ----------
+  async function render() {
+    btnGo.disabled = true; btnDl.disabled = true; outputBlob = null;
+    setProgress(0); startTime = performance.now();
+
+    try {
+      const check = validateAll();
+      if (!check.ok) throw new Error(check.reason + "\n\nUpload .zip (visual), .txt (subtitle), audio (.mp3/.wav).");
+
+      const { imgs, vids } = check;
+      const [W, H] = $("res").value.split("x").map(Number);
+      const resStr = $("res").value;
+      let FPS = parseInt($("fps").value); if (FPS > 120) FPS = 120;
+      const durPerImg = parseFloat($("durPerImg").value);
+      const bgmVol = parseFloat($("bgmVol").value);
+      const subSize = parseInt($("subSize").value);
+      const chunkSize = Math.max(1, parseInt($("chunkSize").value));
+      const kenBurnsOn = $("kenburns").value === "on";
+
+      const est = estimateRenderTime({ imgCount: imgs.length, chunkSize, fps: FPS, res: resStr, kenBurns: kenBurnsOn });
+      const totalDur = estimateTotalDuration(imgs, vids, durPerImg);
+
+      log(`📊 ${imgs.length} gambar, ${vids.length} video, ${audFiles.length} audio.`);
+      log(`🎬 Total ${est.chunks} chunk, durasi video ~${fmtTime(totalDur)}, estimasi render ~${fmtTime(est.total)}.`);
+      setETA(`⏱️ Estimasi render: <b>${fmtTime(est.total)}</b> · ${est.chunks} chunk · ~${chunkSize} gambar/chunk`);
+
+      await loadFFmpeg();
+
+      for (const name of [...imgs, ...vids]) await ffmpeg.writeFile(name, zipFiles[name]);
+      for (const a of audFiles) await ffmpeg.writeFile(a.name, a.data);
+
+      const voFile = audFiles.find(a => /vo|voice|dialog|narasi/i.test(a.name)) || audFiles[0];
+      const bgmFile = audFiles.find(a => /bgm|music|backsound/i.test(a.name));
+
+      // Bagi gambar jadi chunk
+      const chunks = [];
+      for (let i = 0; i < imgs.length; i += chunkSize) {
+        chunks.push(imgs.slice(i, i + chunkSize));
+      }
+      if (vids.length > 0 && chunks.length === 0) chunks.push([]);
+
+      const subChunks = splitTextForSubtitle(txtText, 80);
+      const perChunkSubs = Math.ceil(subChunks.length / chunks.length);
+
+      const chunkFiles = [];
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const cImgs = chunks[ci];
+        const cSubs = subChunks.slice(ci * perChunkSubs, (ci + 1) * perChunkSubs);
+        const cDur = Math.max(cImgs.length * durPerImg, 3);
+
+        const elapsed = (performance.now() - startTime) / 1000;
+        const remaining = est.total * (1 - ci / chunks.length);
+        log(`⏳ Chunk ${ci + 1}/${chunks.length} (${cImgs.length} gambar)\n` +
+            `Elapsed: ${fmtTime(elapsed)} · ETA: ~${fmtTime(remaining)}`);
+        setETA(`⏳ Rendering chunk ${ci + 1}/${chunks.length} · elapsed <b>${fmtTime(elapsed)}</b> · sisa <b>~${fmtTime(remaining)}</b>`);
+
+        // SRT chunk
+        const srt = buildSRT(cSubs, cDur / Math.max(cSubs.length, 1));
+        await ffmpeg.writeFile(`subs_${ci}.srt`, srt);
+
+        // Concat list gambar chunk
+        let concatList = "";
+        for (const img of cImgs) {
+          concatList += `file '${img}'\nduration ${durPerImg}\n`;
+        }
+        concatList += `file '${cImgs[cImgs.length-1]}'\n`;
+        await ffmpeg.writeFile(`imgs_${ci}.txt`, concatList);
+
+        // Audio args
+        const audioArgs = ["-i", voFile.name];
+        if (bgmFile) audioArgs.push("-stream_loop", "-1", "-i", bgmFile.name);
+
+        let filterAudio = "";
+        let mapAudio = [];
+        if (bgmFile) {
+          filterAudio = `[1:a]volume=1.0[vo];[2:a]volume=${bgmVol}[bgm];[vo][bgm]amix=inputs=2:duration=first[aout]`;
+          mapAudio = ["-map", "0:v", "-map", "[aout]"];
+        } else {
+          mapAudio = ["-map", "0:v", "-map", "1:a"];
+        }
+
+        // Ken Burns effect: zoompan tiap gambar + scale/pad + subtitle
+        // zoompan bekerja pada stream gambar; untuk banyak gambar pakai filter zoompan per frame
+        const vfScale = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2`;
+        const vfSub = `subtitles=subs_${ci}.srt:force_style='FontSize=${subSize},Outline=2,Shadow=1,Alignment=2'`;
+        const vfKen = `zoompan=z='min(zoom+0.0008,1.08)':d=${Math.round(FPS * durPerImg)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${FPS}`;
+        const vf = kenBurnsOn
+          ? `${vfScale},${vfKen},${vfSub}`
+          : `${vfScale},${vfSub}`;
+
+        const args = [
+          "-f", "concat", "-safe", "0", "-i", `imgs_${ci}.txt`,
+          ...audioArgs,
+          "-i", `subs_${ci}.srt`,
+          ...(filterAudio ? ["-filter_complex", filterAudio] : []),
+          ...mapAudio,
+          "-vf", vf,
+          "-r", String(FPS),
+          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-b:a", "128k",
+          "-t", String(cDur),
+          `chunk_${ci}.mp4`
+        ];
+
+        await ffmpeg.exec(args);
+        chunkFiles.push(`chunk_${ci}.mp4`);
+        setProgress(((ci + 1) / chunks.length) * 90);
+      }
+
+      // Gabungin semua chunk
+      log("🔗 Menggabungkan chunk...");
+      setETA(`🔗 Menggabungkan ${chunkFiles.length} chunk...`);
+      let concatAll = "";
+      for (const cf of chunkFiles) concatAll += `file '${cf}'\n`;
+      await ffmpeg.writeFile("chunks.txt", concatAll);
+      await ffmpeg.exec([
+        "-f", "concat", "-safe", "0", "-i", "chunks.txt",
+        "-c", "copy",
+        "output.mp4"
+      ]);
+
+      const data = await ffmpeg.readFile("output.mp4");
+      outputBlob = new Blob([data.buffer], { type: "video/mp4" });
+      const url = URL.createObjectURL(outputBlob);
+      player.src = url; player.style.display = "block";
+      btnDl.disabled = false;
+      setProgress(100);
+      const totalElapsed = (performance.now() - startTime) / 1000;
+      log(`✅ Selesai! Ukuran: ${(outputBlob.size / 1024 / 1024).toFixed(2)} MB.\nTotal waktu: ${fmtTime(totalElapsed)}`);
+      setETA(`✅ Selesai dalam <b>${fmtTime(totalElapsed)}</b>`);
+    } catch (err) {
+      log("❌ Error: " + err.message, true);
+      setETA(`❌ Gagal: ${err.message}`);
+    } finally {
+      btnGo.disabled = false;
+    }
+  }
+
+  btnGo.addEventListener("click", render);
+  btnDl.addEventListener("click", () => {
+    if (!outputBlob) return;
+    const url = URL.createObjectURL(outputBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "rendered_video_" + Date.now() + ".mp4";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+})();
+</script>
+</body>
+</html>
